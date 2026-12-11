@@ -1,67 +1,623 @@
 <!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>ED Staffing Planner — Grady Prototype</title>
-<meta name="claude:search" content="An emergency department staffing planner that simulates a multi-server waiting line and recommends the fewest treatment teams that keep average waits under a target. Managers change annual visits, service time and wait target, compare against a baseline, run what-ifs and check the simulation against the M/M/s formula. Clean navy and cyan dashboard with a results table and bar chart.">
-<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;600;700&family=IBM+Plex+Mono&display=swap" rel="stylesheet">
-<style>
-:root{--bg:#f5f8fb;--card:#fff;--ink:#0f2b4c;--mute:#5a6b7d;--acc:#00a6d6;--ok:#1f9d6b;--bad:#d1495b;--line:#d6e0ea;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
-@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--bg:#0b1624;--card:#12223a;--ink:#e6eef7;--mute:#9db0c4;--line:#24405f}}
-:root[data-theme="dark"]{color-scheme:dark;--bg:#0b1624;--card:#12223a;--ink:#e6eef7;--mute:#9db0c4;--line:#24405f}
-*{box-sizing:inherit}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 "IBM Plex Sans",system-ui,sans-serif}
-.w{max-width:1040px;margin:0 auto;padding:24px 16px}h1{font-size:28px;margin:0 0 4px}h2{font-size:18px;margin:0 0 10px}
-.sub{color:var(--mute);margin:0 0 20px}.g{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(280px,1fr))}
-.c{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:16px;margin-bottom:16px}
-label{display:block;font-size:13px;color:var(--mute);margin-top:8px}input{width:100%;padding:7px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink);font:inherit}
-button{margin-top:12px;background:var(--acc);color:#fff;border:0;border-radius:6px;padding:9px 16px;font:600 14px inherit;cursor:pointer}
-.k{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}.k div{border-left:4px solid var(--acc);padding:4px 10px}
-.k b{display:block;font-size:24px}.k span{font-size:12px;color:var(--mute)}
-.t{overflow-x:auto}table{border-collapse:collapse;width:100%;font:13px "IBM Plex Mono",monospace}th,td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:right}th{color:var(--mute);font-weight:400}
-tr.pick{background:rgba(0,166,214,.15);font-weight:700}.ok{color:var(--ok)}.bad{color:var(--bad)}small{color:var(--mute)}
-</style></head><body><div class="w">
-<h1>ED Staffing Planner</h1>
-<p class="sub">Prototype of the staffing decision in Lee et al. (2015), Grady Memorial Hospital. Model: M/M/s waiting line, solved by simulation. Choose the fewest treatment teams <i>s</i> with λ &lt; sμ and average wait ≤ target.</p>
-<div class="g">
-<div class="c"><h2>Manager inputs</h2>
-<label>Arrivals per hour (λ) <input id="lam" type="number" step="0.1" value="14.3"></label>
-<label>Average service time per patient (min) <input id="m" type="number" value="30"></label>
-<label>Wait target (min) <input id="tg" type="number" value="20"></label>
-<label>Baseline teams (“before” policy) <input id="b" type="number" value="8"></label>
-<label>What-if: change in arrivals (%) <input id="d" type="number" value="0"></label>
-<details><summary><small>Simulation settings</small></summary>
-<label>Max teams tested <input id="mx" type="number" value="12"></label>
-<label>Measured days <input id="dy" type="number" value="30"></label>
-<label>Random seed <input id="sd" type="number" value="42"></label></details>
-<button onclick="run()">Run model</button></div>
-<div class="c"><h2>Recommendation</h2><div class="k" id="kp"></div><div class="t"><table id="st" style="margin-top:12px"></table></div><p id="msg"></p></div>
-</div>
-<div class="c"><h2>Every staffing option (same random patients for each)</h2><div class="t"><table id="tb"></table></div>
-<small>Formula column = exact M/M/s (Erlang C) wait, shown as a check on the simulation.</small></div>
-<div class="c"><h2>Small-case check: M/M/2, λ = 1/h, μ = 1/h</h2><div class="t"><table id="vt"></table></div>
-<small>Known answer by formula: Wq = 20 min, W = 80 min, ρ = 50%. Simulated over 5,000 days, seed 42.</small></div>
-<small>Data are synthetic: λ from 125,000 annual visits (Lee et al. 2015, Interfaces 45(1), p. 59); exponential gaps and service times; 30-min service time is an assumption.</small>
-</div>
-<script>
-function rng(a){return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
-function gen(lam,mu,hours,seed){const r=rng(seed),A=[],S=[];let t=0;while(true){t+=-Math.log(1-r())/lam;if(t>hours)break;A.push(t);S.push(-Math.log(1-r())/mu)}return{A,S}}
-function sim(D,s){const f=new Array(s).fill(0);let wq=0,w=0,busy=0;for(let i=0;i<D.A.length;i++){let j=0;for(let k=1;k<s;k++)if(f[k]<f[j])j=k;
-const st=Math.max(D.A[i],f[j]);f[j]=st+D.S[i];wq+=st-D.A[i];w+=f[j]-D.A[i];busy+=D.S[i]}const n=D.A.length;return{wq:wq/n*60,w:w/n*60,n}}
-function erlang(lam,mu,s){const a=lam/mu,r=a/s;if(r>=1)return Infinity;let sum=0,term=1;for(let k=0;k<s;k++){if(k>0)term*=a/k;sum+=term}
-const last=term*a/s;const pw=last/(1-r)/(sum+last/(1-r));return pw/(s*mu-lam)*60}
-const f1=x=>isFinite(x)?x.toFixed(1):'∞';
-function run(){const g=id=>+document.getElementById(id).value;
-const lam=g('lam')*(1+g('d')/100),mu=60/g('m'),tg=g('tg'),bs=g('b'),mx=g('mx'),hrs=g('dy')*24;
-const D=gen(lam,mu,hrs,g('sd'));let pick=null,rows='<tr><th>Teams s</th><th>Capacity sμ</th><th>Utilization</th><th>Sim wait (min)</th><th>Formula wait</th><th>Meets rules</th></tr>',R={};
-for(let s=1;s<=mx;s++){const stable=lam<s*mu;const r=stable?sim(D,s):null;R[s]=r;const ok=stable&&r.wq<=tg;if(ok&&pick===null)pick=s;
-rows+=`<tr class="${pick===s?'pick':''}"><td>${s}</td><td>${(s*mu).toFixed(1)}</td><td>${(lam/(s*mu)*100).toFixed(0)}%</td><td>${stable?r.wq.toFixed(1):'unstable'}</td><td>${f1(erlang(lam,mu,s))}</td><td class="${ok?'ok':'bad'}">${ok?'yes':'no'}</td></tr>`}
-document.getElementById('tb').innerHTML=rows;
-const B=bs>=1&&lam<bs*mu?sim(D,bs):null,P=pick?R[pick]:null;
-document.getElementById('kp').innerHTML=`<div><b>${lam.toFixed(1)}/h</b><span>arrival rate λ (${D.A.length.toLocaleString()} patients)</span></div>
-<div><b>${pick??'none'}</b><span>recommended teams</span></div><div><b>${P?P.wq.toFixed(1)+' min':'—'}</b><span>model avg wait</span></div>
-<div><b>${B?B.wq.toFixed(1)+' min':'unstable'}</b><span>baseline wait (${bs} teams)</span></div><div><b>${pick?(lam/(pick*mu)*100).toFixed(0)+'%':'—'}</b><span>model utilization</span></div>`;
-document.getElementById('msg').innerHTML=pick?(B?`Baseline of ${bs} teams runs at ${(lam/(bs*mu)*100).toFixed(0)}% utilization with a ${B.wq.toFixed(1)}-min wait; ${pick} teams brings it to ${P.wq.toFixed(1)} min (${pick-bs>=0?'+':''}${pick-bs} teams).`:`The baseline of ${bs} teams cannot keep up (λ ≥ sμ); the queue grows without limit.`):`No option up to ${mx} teams meets the ${tg}-min target. Raise the team cap or the target.`;
-const chk=(lab,s,r)=>{const ok=r&&r.wq<=tg;return`<tr><td style="text-align:left">${lab}</td><td>${s??'—'}</td><td>${r?r.wq.toFixed(1)+' min':'grows without limit'}</td><td>${tg} min</td><td class="${ok?'ok':'bad'}">${ok?'✅ Meets target':'❌ Misses target'}</td></tr>`};
-document.getElementById('st').innerHTML='<tr><th style="text-align:left">Staffing</th><th>Teams</th><th>Avg wait</th><th>Target</th><th>Status</th></tr>'+chk('Baseline (current)',bs,B)+(pick?chk('Recommended',pick,P):`<tr><td style="text-align:left">Recommended</td><td colspan="4" class="bad">No option up to ${mx} teams meets the target</td></tr>`);
-const V=gen(1,1,5000*24,42),v=sim(V,2);document.getElementById('vt').innerHTML=`<tr><th>Measure</th><th>Formula</th><th>Simulation</th></tr><tr><td>Mean wait Wq</td><td>20.0 min</td><td>${v.wq.toFixed(2)} min</td></tr><tr><td>Time in system W</td><td>80.0 min</td><td>${v.w.toFixed(2)} min</td></tr><tr><td>Utilization ρ</td><td>50%</td><td>50%</td></tr>`}
-run();
-</script></body></html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>ED Staffing Planner — Grady Prototype</title>
+
+  <link
+    href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;600;700&family=IBM+Plex+Mono&display=swap"
+    rel="stylesheet"
+  >
+
+  <style>
+    :root {
+      color-scheme: only light;
+      --ink: #17394b;
+      --muted: #506b77;
+      --teal: #006e72;
+      --line: #c7dade;
+      font: 16px/1.5 "IBM Plex Sans", system-ui, sans-serif;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      background: #eef6f7;
+      color: var(--ink);
+      border-top: 6px solid var(--teal);
+    }
+
+    .w {
+      max-width: 1200px;
+      margin: auto;
+      padding: 32px clamp(16px, 4vw, 48px);
+    }
+
+    h1 {
+      margin: 0;
+      font-size: clamp(2rem, 4vw, 3rem);
+      letter-spacing: -0.045em;
+    }
+
+    h1::before {
+      content: "+";
+      display: inline-grid;
+      place-items: center;
+      vertical-align: middle;
+      width: 1.15em;
+      height: 1.15em;
+      margin-right: 0.35em;
+      border-radius: 0.25em;
+      background: #d6eeee;
+      color: var(--teal);
+      font: bold 0.9em/1 system-ui;
+    }
+
+    h2 {
+      margin: 0 0 16px;
+      font-size: 1.25rem;
+      letter-spacing: -0.025em;
+    }
+
+    .sub,
+    small,
+    .k span {
+      color: var(--muted);
+    }
+
+    .sub {
+      max-width: 85ch;
+      margin: 8px 0 24px;
+    }
+
+    .g {
+      display: grid;
+      grid-template-columns: minmax(250px, 0.8fr) minmax(0, 1.7fr);
+      gap: 18px;
+    }
+
+    .c {
+      min-width: 0;
+      margin-bottom: 18px;
+      padding: clamp(16px, 2.4vw, 26px);
+      background: white;
+      border: 1px solid var(--line);
+      border-radius: 14px;
+    }
+
+    label {
+      display: block;
+      margin: 10px 0;
+      font-size: 0.9rem;
+      font-weight: 600;
+    }
+
+    input {
+      width: 100%;
+      margin-top: 3px;
+      padding: 7px 10px;
+      border: 1px solid #a5bcc3;
+      border-radius: 6px;
+      background: white;
+      color: var(--ink);
+      font: inherit;
+    }
+
+    button {
+      width: 100%;
+      margin-top: 16px;
+      padding: 11px;
+      border: 0;
+      border-radius: 7px;
+      background: var(--teal);
+      color: white;
+      font: inherit;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    button:hover {
+      background: #00575b;
+    }
+
+    :focus-visible {
+      outline: 3px solid #007f96;
+      outline-offset: 2px;
+    }
+
+    summary {
+      cursor: pointer;
+    }
+
+    .k {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(135px, 1fr));
+      gap: 10px;
+    }
+
+    .k div {
+      background: #eff8f8;
+      border-radius: 8px;
+      padding: 12px;
+    }
+
+    .k b {
+      display: block;
+      color: #075e64;
+      font-size: 1.55rem;
+    }
+
+    .k span,
+    small {
+      font-size: 0.875rem;
+    }
+
+    .t {
+      overflow-x: auto;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.9rem;
+      font-variant-numeric: tabular-nums;
+    }
+
+    td,
+    th {
+      padding: 9px 8px;
+      text-align: right;
+      border-bottom: 1px solid var(--line);
+    }
+
+    td:first-child,
+    th:first-child {
+      text-align: left;
+    }
+
+    th {
+      background: #f2f6f8;
+      color: #395968;
+    }
+
+    tr.pick {
+      background: #dcf3ea;
+      font-weight: 700;
+    }
+
+    .ok {
+      color: #176542;
+    }
+
+    .bad {
+      color: #983c37;
+    }
+
+    @media (max-width: 800px) {
+      .g {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 0;
+      }
+    }
+  </style>
+</head>
+
+<body>
+  <main class="w">
+    <h1>ED Staffing Planner</h1>
+
+    <p class="sub">
+      A staffing prototype based on Lee et al. (2015) and Grady Memorial
+      Hospital. Use the M/M/s waiting-line simulation to find the fewest
+      treatment teams that can keep up with arrivals and meet your average
+      wait target.
+    </p>
+
+    <div class="g">
+      <section class="c">
+        <h2>Manager inputs</h2>
+
+        <form id="planner-form">
+          <label>
+            Arrivals per hour (λ)
+            <input id="lam" type="number" min="0.001" step="any" value="14.3" required>
+          </label>
+
+          <label>
+            Average service time per patient (minutes)
+            <input id="m" type="number" min="0.001" step="any" value="30" required>
+          </label>
+
+          <label>
+            Average wait target (minutes)
+            <input id="tg" type="number" min="0" step="any" value="20" required>
+          </label>
+
+          <label>
+            Baseline teams
+            <input id="b" type="number" min="1" step="1" value="8" required>
+          </label>
+
+          <label>
+            What-if change in arrivals (%)
+            <input id="d" type="number" min="-99.99" step="any" value="0" required>
+          </label>
+
+          <details>
+            <summary>Simulation settings</summary>
+
+            <label>
+              Maximum teams tested
+              <input id="mx" type="number" min="1" step="1" value="12" required>
+            </label>
+
+            <label>
+              Measured days
+              <input id="dy" type="number" min="1" step="1" value="30" required>
+            </label>
+
+            <label>
+              Random seed
+              <input id="sd" type="number" step="1" value="42" required>
+            </label>
+          </details>
+
+          <button type="submit">Run model</button>
+        </form>
+      </section>
+
+      <section class="c" aria-live="polite">
+        <h2>Recommendation</h2>
+        <div class="k" id="kp"></div>
+
+        <div class="t">
+          <table id="st" style="margin-top: 12px"></table>
+        </div>
+
+        <p id="msg"></p>
+      </section>
+    </div>
+
+    <section class="c">
+      <h2>Every staffing option</h2>
+      <p class="sub">Each option uses the same simulated patients.</p>
+
+      <div class="t">
+        <table id="tb"></table>
+      </div>
+
+      <small>
+        The formula column shows the exact M/M/s average wait calculated
+        using Erlang C.
+      </small>
+    </section>
+
+    <section class="c">
+      <h2>Small-case check · M/M/2</h2>
+
+      <p>
+        One patient arrives per hour on average. Two teams are available,
+        and each team serves one patient per hour on average.
+      </p>
+
+      <div class="t">
+        <table id="vt"></table>
+      </div>
+
+      <small>
+        The formula gives a 20-minute average wait, 80 minutes in the
+        system, and 50% offered utilization. The simulation uses
+        5,000 days and seed 42.
+      </small>
+    </section>
+
+    <small>
+      Data source: Lee et al. (2015), <i>Interfaces</i>, 45(1), p. 59.
+      The default arrival rate uses 125,000 annual visits as a rounded
+      reference. Arrival gaps and service times follow exponential
+      distributions. The 30-minute service time and eight-team baseline
+      are prototype assumptions.
+    </small>
+  </main>
+
+  <script>
+    // Seeded random number generator from the original planner.
+    function rng(seed) {
+      return function () {
+        seed |= 0;
+        seed = (seed + 0x6D2B79F5) | 0;
+
+        let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+      };
+    }
+
+    // Generate arrival times and service durations in hours.
+    function gen(arrivalRate, serviceRate, hours, seed) {
+      const random = rng(seed);
+      const arrivals = [];
+      const serviceTimes = [];
+      let time = 0;
+
+      while (true) {
+        time += -Math.log(1 - random()) / arrivalRate;
+
+        if (time > hours) {
+          break;
+        }
+
+        arrivals.push(time);
+        serviceTimes.push(-Math.log(1 - random()) / serviceRate);
+      }
+
+      return { arrivals, serviceTimes };
+    }
+
+    // Assign each patient to the team that becomes available first.
+    function sim(data, teams) {
+      const availableAt = new Array(teams).fill(0);
+      let totalWait = 0;
+      let totalTime = 0;
+
+      for (let i = 0; i < data.arrivals.length; i++) {
+        let firstTeam = 0;
+
+        for (let team = 1; team < teams; team++) {
+          if (availableAt[team] < availableAt[firstTeam]) {
+            firstTeam = team;
+          }
+        }
+
+        const arrival = data.arrivals[i];
+        const start = Math.max(arrival, availableAt[firstTeam]);
+        const finish = start + data.serviceTimes[i];
+
+        availableAt[firstTeam] = finish;
+        totalWait += start - arrival;
+        totalTime += finish - arrival;
+      }
+
+      const patients = data.arrivals.length;
+
+      return {
+        wait: (totalWait / patients) * 60,
+        timeInSystem: (totalTime / patients) * 60
+      };
+    }
+
+    // Exact steady-state M/M/s wait in minutes.
+    function erlang(arrivalRate, serviceRate, teams) {
+      const offeredLoad = arrivalRate / serviceRate;
+      const utilization = offeredLoad / teams;
+
+      if (utilization >= 1) {
+        return Infinity;
+      }
+
+      let sum = 0;
+      let term = 1;
+
+      for (let k = 0; k < teams; k++) {
+        if (k > 0) {
+          term *= offeredLoad / k;
+        }
+
+        sum += term;
+      }
+
+      const lastTerm = (term * offeredLoad) / teams;
+      const tail = lastTerm / (1 - utilization);
+      const probabilityOfWaiting = tail / (sum + tail);
+
+      return (
+        (probabilityOfWaiting / (teams * serviceRate - arrivalRate)) * 60
+      );
+    }
+
+    function run() {
+      const value = id => Number(document.getElementById(id).value);
+
+      const arrivalRate = value("lam") * (1 + value("d") / 100);
+      const serviceRate = 60 / value("m");
+      const target = value("tg");
+      const baselineTeams = value("b");
+      const maxTeams = value("mx");
+      const hours = value("dy") * 24;
+      const seed = value("sd");
+
+      const data = gen(arrivalRate, serviceRate, hours, seed);
+
+      if (data.arrivals.length === 0) {
+        document.getElementById("kp").innerHTML = "";
+        document.getElementById("st").innerHTML = "";
+        document.getElementById("tb").innerHTML = "";
+        document.getElementById("msg").textContent =
+          "No patients arrived during this run. Increase the measured days or arrival rate.";
+        return;
+      }
+
+      let recommendedTeams = null;
+      let recommendedResult = null;
+
+      let rows = `
+        <tr>
+          <th>Teams</th>
+          <th>Capacity per hour</th>
+          <th>Utilization</th>
+          <th>Simulated wait (min)</th>
+          <th>Formula wait (min)</th>
+          <th>Meets target</th>
+        </tr>
+      `;
+
+      for (let teams = 1; teams <= maxTeams; teams++) {
+        const capacity = teams * serviceRate;
+        const stable = arrivalRate < capacity;
+        const result = stable ? sim(data, teams) : null;
+        const meetsTarget = stable && result.wait <= target;
+        const formulaWait = erlang(arrivalRate, serviceRate, teams);
+
+        if (meetsTarget && recommendedTeams === null) {
+          recommendedTeams = teams;
+          recommendedResult = result;
+        }
+
+        rows += `
+          <tr class="${teams === recommendedTeams ? "pick" : ""}">
+            <td>${teams}</td>
+            <td>${capacity.toFixed(1)}</td>
+            <td>${((arrivalRate / capacity) * 100).toFixed(0)}%</td>
+            <td>${stable ? result.wait.toFixed(1) : "Unstable"}</td>
+            <td>${Number.isFinite(formulaWait) ? formulaWait.toFixed(1) : "∞"}</td>
+            <td class="${meetsTarget ? "ok" : "bad"}">
+              ${meetsTarget ? "Yes" : "No"}
+            </td>
+          </tr>
+        `;
+      }
+
+      document.getElementById("tb").innerHTML = rows;
+
+      const baselineStable = arrivalRate < baselineTeams * serviceRate;
+      const baselineResult = baselineStable ? sim(data, baselineTeams) : null;
+
+      const recommendedUtilization = recommendedTeams
+        ? ((arrivalRate / (recommendedTeams * serviceRate)) * 100).toFixed(0) + "%"
+        : "—";
+
+      document.getElementById("kp").innerHTML = `
+        <div>
+          <b>${arrivalRate.toFixed(1)}/h</b>
+          <span>Arrival rate · ${data.arrivals.length.toLocaleString()} patients</span>
+        </div>
+        <div>
+          <b>${recommendedTeams ?? "None"}</b>
+          <span>Recommended teams</span>
+        </div>
+        <div>
+          <b>${recommendedResult ? recommendedResult.wait.toFixed(1) + " min" : "—"}</b>
+          <span>Recommended average wait</span>
+        </div>
+        <div>
+          <b>${baselineResult ? baselineResult.wait.toFixed(1) + " min" : "Unstable"}</b>
+          <span>Baseline wait · ${baselineTeams} teams</span>
+        </div>
+        <div>
+          <b>${recommendedUtilization}</b>
+          <span>Recommended staffing utilization</span>
+        </div>
+      `;
+
+      function comparisonRow(label, teams, result) {
+        const meetsTarget = result && result.wait <= target;
+
+        return `
+          <tr>
+            <td>${label}</td>
+            <td>${teams}</td>
+            <td>${result ? result.wait.toFixed(1) + " min" : "Unstable"}</td>
+            <td>${target} min</td>
+            <td class="${meetsTarget ? "ok" : "bad"}">
+              ${meetsTarget ? "Meets target" : "Misses target"}
+            </td>
+          </tr>
+        `;
+      }
+
+      let comparison = `
+        <tr>
+          <th>Staffing</th>
+          <th>Teams</th>
+          <th>Average wait</th>
+          <th>Target</th>
+          <th>Status</th>
+        </tr>
+      `;
+
+      comparison += comparisonRow("Baseline", baselineTeams, baselineResult);
+
+      if (recommendedTeams !== null) {
+        comparison += comparisonRow(
+          "Recommended",
+          recommendedTeams,
+          recommendedResult
+        );
+      } else {
+        comparison += `
+          <tr>
+            <td>Recommended</td>
+            <td colspan="4" class="bad">
+              No option up to ${maxTeams} teams meets the target.
+            </td>
+          </tr>
+        `;
+      }
+
+      document.getElementById("st").innerHTML = comparison;
+
+      let message;
+
+      if (recommendedTeams === null) {
+        message =
+          `No option up to ${maxTeams} teams meets the ${target}-minute ` +
+          `target. Try raising the team cap or adjusting the target.`;
+      } else if (!baselineStable) {
+        message =
+          `The baseline of ${baselineTeams} teams cannot keep up with ` +
+          `arrivals. With ${recommendedTeams} teams, the simulated ` +
+          `average wait is ${recommendedResult.wait.toFixed(1)} minutes.`;
+      } else {
+        message =
+          `With ${baselineTeams} baseline teams, the average wait is ` +
+          `${baselineResult.wait.toFixed(1)} minutes. The fewest teams ` +
+          `that meet the target is ${recommendedTeams}, with an average ` +
+          `wait of ${recommendedResult.wait.toFixed(1)} minutes.`;
+      }
+
+      document.getElementById("msg").textContent = message;
+    }
+
+    function showValidation() {
+      const validationData = gen(1, 1, 5000 * 24, 42);
+      const result = sim(validationData, 2);
+
+      document.getElementById("vt").innerHTML = `
+        <tr>
+          <th>Measure</th>
+          <th>Formula</th>
+          <th>Simulation</th>
+        </tr>
+        <tr>
+          <td>Average wait before treatment (Wq)</td>
+          <td>20.0 min</td>
+          <td>${result.wait.toFixed(2)} min</td>
+        </tr>
+        <tr>
+          <td>Average time in the system (W)</td>
+          <td>80.0 min</td>
+          <td>${result.timeInSystem.toFixed(2)} min</td>
+        </tr>
+        <tr>
+          <td>Offered utilization (ρ), calculated from input rates</td>
+          <td>50%</td>
+          <td>50%</td>
+        </tr>
+      `;
+    }
+
+    document.getElementById("planner-form").addEventListener("submit", event => {
+      event.preventDefault();
+      run();
+    });
+
+    showValidation();
+    run();
+  </script>
+</body>
+</html>
